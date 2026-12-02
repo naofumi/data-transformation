@@ -38,24 +38,31 @@ result["trace"]   # per rule: evaluated / matched / passed / failed counts
 
 ## Structure
 
-The converter does five things: decode the input, validate it, map each payment field by field, validate the output, and render it. Two job classes hold the zengin-specific parts. Two framework pieces hold everything else.
+Two layers: a reusable **Conversion** core, and a **Zengin** job on top of it.
 
-| File | Layer | Responsibility |
+| Path | Layer | Responsibility |
 |---|---|---|
-| `lib/boundary_codecs.rb` | Framework | `InputReader` decodes CSV bytes into `Payment` and `Account` values. Bytes that cannot be decoded become 〓 and are reported. `OutputRenderer` writes the zengin records and the journal CSV. |
-| `lib/runner.rb` | Framework | `Runner` is the single execution path. It applies each rule's declared behavior. |
-| `lib/zengin_conversion.rb` | Job | `ZenginConversion` maps `(Payment, Account, params)` to a `Transfer`, one method per output field. It does no I/O and no validation. |
-| `lib/zengin_validator.rb` | Job | `ZenginValidator` holds every rule, each with its declared behavior. |
-| `lib/records.rb` | Values | Immutable `Data` types: `Rule`, `Issue`, `Payment`, `Account`, `Transfer`, plus `Trace`. |
-| `lib/zengin_converter.rb` | Entry | `ZenginConverter.run(payments_path:, accounts_path:, params:)`. |
+| `lib/conversion/` | Core | `Record`, `Rule`, `Issue`, `Trace`, `Schema`, `Reader` / `CsvReader`, `Lookup` / `MemoryLookup`, `Runner` |
+| `lib/zengin/` | Job | `ZenginConversion`, `ZenginValidator`, `OutputRenderer`, job `Runner` wiring |
+| `lib/zengin_converter.rb` | Entry | `ZenginConverter.run(...)`. |
 
-`Payment`, `Account` and `Transfer` hold a reference to the `InputReader` that produced them. An `Issue` gets its file name through that reference.
+### Streaming contract
 
-Trace counts flow through a block-scoped context: `Trace.with { ... }` sets a thread-local (pass an explicit Trace only in tests), and `Trace.record(...)` updates it. Validators and filters do not take a trace argument.
+- Sources are **Enumerables**: `Reader#each` yields `[record, issues]` one row at a time.
+- Converters and validators take **one record / one output** (or run `#finalize` with no row list). They must not require `Array`.
+- `Conversion::Runner` is two-phase: stream (validate → convert → observe) then `#finalize` for cross-record rules, then render.
+- `CsvReader` may still `binread` internally today; swap the Reader to change I/O without touching the Runner or job.
+
+### Lookup contract
+
+- Masters go through `Conversion::Lookup` (`#find`, `#select`) — not `Hash#[]` / `#fetch`.
+- `MemoryLookup` is the in-process implementation; a DB-backed lookup can implement the same methods.
+
+### Trace
+
+`Trace.with { ... }` sets a thread-local; `Trace.record(...)` updates it. Job code does not take a `trace:` argument.
 
 ## Rule behaviors
-
-Each rule declares what happens when it fails:
 
 | Behavior | Used for | Effect |
 |---|---|---|
