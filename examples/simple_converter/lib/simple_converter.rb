@@ -2,14 +2,16 @@
 
 require_relative "../../../lib/conversion"
 
-# Minimal second job: orders.csv + customers.csv → shipping label lines.
-# Uses only Conversion::*; no Zengin types.
+# Template job: orders.csv + customers.csv → shipping label lines.
+# Uses only Conversion::*; no Zengin types. See AGENTS.md and this folder's README.
 module SimpleConverter
   LOOKUP_KEY = "customer_id"
 
+  # columns: [] → CSV headers become Record field keys. key: marks the Lookup column.
   ORDERS_SCHEMA = Conversion::Schema.new(columns: [], encoding: "UTF-8")
   CUSTOMERS_SCHEMA = Conversion::Schema.new(columns: [], encoding: "UTF-8", key: LOOKUP_KEY)
 
+  # Job-local output type. #line must exist so Runner finalize can drop by row.
   Label = Data.define(:reader, :line, :fields) do
     def order_id = fields.fetch("order_id")
     def issue(rule, field: "", value: "")
@@ -17,6 +19,7 @@ module SimpleConverter
     end
   end
 
+  # Field mapping only: Record + lookup row → Label.
   class Converter
     def convert(order, customer)
       Label.new(
@@ -33,6 +36,7 @@ module SimpleConverter
     end
   end
 
+  # Per-row rules + narrow accumulator (@seen_orders) for cross-record uniqueness.
   class Validator
     QTY_POSITIVE = Conversion::Rule.new(
       name: "Quantity positive",
@@ -90,6 +94,7 @@ module SimpleConverter
     end
   end
 
+  # Writer boundary: may materialize the outputs enumerable.
   class Renderer
     HEADERS = %w[order_id customer_name region sku qty].freeze
 
@@ -99,11 +104,13 @@ module SimpleConverter
     end
   end
 
+  # Wire readers → Lookup → Conversion::Runner (do not reimplement the loop).
   def self.run(orders_path:, customers_path:)
     orders = Conversion::CsvReader.new(path: orders_path, schema: ORDERS_SCHEMA)
     customers = Conversion::CsvReader.new(path: customers_path, schema: CUSTOMERS_SCHEMA)
     lookup, lookup_issues = customers.load_lookup
 
+    # Prepend master issues as [nil, issues]; abort stops before source rows.
     source = Enumerator.new do |yielder|
       yielder << [nil, lookup_issues] unless lookup_issues.empty?
       next if lookup_issues.any? { |issue| issue.behavior == :abort }
