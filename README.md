@@ -46,12 +46,12 @@ The converter does five things: decode the input, validate it, map each payment 
 | `lib/runner.rb` | Framework | `Runner` is the single execution path. It applies each rule's declared behavior. |
 | `lib/zengin_conversion.rb` | Job | `ZenginConversion` maps `(Payment, Account, params)` to a `Transfer`, one method per output field. It does no I/O and no validation. |
 | `lib/zengin_validator.rb` | Job | `ZenginValidator` holds every rule, each with its declared behavior. |
-| `lib/records.rb` | Values | Immutable `Data` types: `Rule`, `Issue`, `Payment`, `Account`, `Transfer`, `Verdict`, plus `Trace`. |
+| `lib/records.rb` | Values | Immutable `Data` types: `Rule`, `Issue`, `Payment`, `Account`, `Transfer`, plus `Trace`. |
 | `lib/zengin_converter.rb` | Entry | `ZenginConverter.run(payments_path:, accounts_path:, params:)`. |
 
 `Payment`, `Account` and `Transfer` hold a reference to the `InputReader` that produced them. An `Issue` gets its file name through that reference.
 
-Every function returns new values. Validators return a `Verdict` (issues plus the updated trace), and the runner reassigns from it.
+Trace counts flow through a block-scoped context: `Trace.with(Trace.new) { ... }` sets a thread-local, and `Trace.record(...)` updates it. Validators and filters do not take a trace argument.
 
 ## Rule behaviors
 

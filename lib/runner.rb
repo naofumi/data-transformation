@@ -11,6 +11,8 @@ module ZenginConverter
   #   :replace -> record the issue and keep processing (geta 〓 already substituted at boundary)
   #   :skip    -> evaluate and record all errors, omit the affected line from output
   #   :abort   -> abort the conversion immediately and emit no output
+  #
+  # Trace counts flow through Trace.with / Trace.record (thread-local), not method arguments.
   class Runner
     UNEXPECTED_ERROR = Rule.new(
       name: "Conversion runtime error",
@@ -19,11 +21,10 @@ module ZenginConverter
     )
 
     class AbortRun < StandardError
-      attr_reader :issues, :trace
+      attr_reader :issues
 
-      def initialize(issues, trace = nil)
+      def initialize(issues)
         @issues = issues
-        @trace = trace
         super("conversion aborted")
       end
     end
@@ -36,77 +37,71 @@ module ZenginConverter
     end
 
     def call
-      trace = Trace.new
-      issues = []
+      Trace.with(Trace.new) do
+        issues = []
 
-      accounts, account_issues = @accounts_reader.read_accounts(key: "取引先コード")
-      issues = apply_issues(issues, account_issues)
+        accounts, account_issues = @accounts_reader.read_accounts(key: "取引先コード")
+        issues = apply_issues(issues, account_issues)
 
-      converter = ZenginConversion.new(params: @params)
-      validator = ZenginValidator.new(accounts: accounts)
+        converter = ZenginConversion.new(params: @params)
+        validator = ZenginValidator.new(accounts: accounts)
 
-      transfers, issues, trace = convert_payments(accounts, converter, validator, issues, trace)
-      transfers, issues, trace = filter_batch(transfers, validator, issues, trace)
+        transfers, issues = convert_payments(accounts, converter, validator, issues)
+        transfers, issues = filter_batch(transfers, validator, issues)
 
-      zengin, journal = @renderer.render(transfers, @params)
-      verdict = validator.validate_zengin_file(zengin, trace)
-      trace = verdict.trace
-      issues = apply_issues(issues, verdict.issues)
+        zengin, journal = @renderer.render(transfers, @params)
+        issues = apply_issues(issues, validator.validate_zengin_file(zengin))
 
-      build_result("completed", issues, zengin, journal, trace)
-    rescue AbortRun => e
-      build_result("aborted", e.issues, nil, nil, e.trace || trace)
-    rescue StandardError => e
-      build_result("aborted", issues + [unexpected_error_issue(e)], nil, nil, trace)
+        build_result("completed", issues, zengin, journal)
+      rescue AbortRun => e
+        build_result("aborted", e.issues, nil, nil)
+      rescue StandardError => e
+        build_result("aborted", issues + [unexpected_error_issue(e)], nil, nil)
+      end
     end
 
     private
 
-    def convert_payments(accounts, converter, validator, issues, trace)
+    def convert_payments(accounts, converter, validator, issues)
       transfers = []
       @payments_reader.each_payment do |payment, decode_issues|
         issues = apply_issues(issues, decode_issues)
         next if payment.nil?
 
-        input = validator.validate_payment(payment, trace)
-        trace = input.trace
-        issues = apply_issues(issues, input.issues)
-        skip_input = skip?(input.issues)
-        unless skip_input
-          held, trace = on_hold?(payment, converter, trace)
-          next if held
-        end
+        input_issues = validator.validate_payment(payment)
+        issues = apply_issues(issues, input_issues)
+        skip_input = skip?(input_issues)
+        next if !skip_input && on_hold?(payment, converter)
 
-        account = validator.validate_account(payment, trace)
-        trace = account.trace
-        issues = apply_issues(issues, account.issues)
-        next if skip_input || skip?(account.issues)
+        account_issues = validator.validate_account(payment)
+        issues = apply_issues(issues, account_issues)
+        next if skip_input || skip?(account_issues)
 
         transfer = converter.convert(payment, accounts.fetch(payment["取引先コード"]))
-        output = validator.validate_transfer(transfer, trace)
-        trace = output.trace
-        issues = apply_issues(issues, output.issues)
-        transfers += [transfer] unless skip?(output.issues)
+        output_issues = validator.validate_transfer(transfer)
+        issues = apply_issues(issues, output_issues)
+        transfers += [transfer] unless skip?(output_issues)
       end
-      [transfers, issues, trace]
-    rescue AbortRun => e
-      raise AbortRun.new(e.issues, trace)
+      [transfers, issues]
+    rescue AbortRun
+      raise
     rescue StandardError => e
-      raise AbortRun.new(issues + [unexpected_error_issue(e)], trace)
+      raise AbortRun, issues + [unexpected_error_issue(e)]
     end
 
-    def filter_batch(transfers, validator, issues, trace)
-      batch = validator.validate_batch(transfers, trace)
-      issues = apply_issues(issues, batch.issues)
-      return [transfers, issues, batch.trace] unless skip?(batch.issues)
+    def filter_batch(transfers, validator, issues)
+      batch_issues = validator.validate_batch(transfers)
+      issues = apply_issues(issues, batch_issues)
+      return [transfers, issues] unless skip?(batch_issues)
 
-      skipped_lines = batch.issues.select { |issue| issue.behavior == :skip }.to_h { |issue| [issue.row, true] }
-      [transfers.reject { |transfer| skipped_lines.key?(transfer.line) }, issues, batch.trace]
+      skipped_lines = batch_issues.select { |issue| issue.behavior == :skip }.to_h { |issue| [issue.row, true] }
+      [transfers.reject { |transfer| skipped_lines.key?(transfer.line) }, issues]
     end
 
-    def on_hold?(payment, converter, trace)
+    def on_hold?(payment, converter)
       held = converter.on_hold?(payment)
-      [held, trace.record(ZenginConversion::ON_HOLD_FILTER, "evaluated", *("matched" if held))]
+      Trace.record(ZenginConversion::ON_HOLD_FILTER, "evaluated", *("matched" if held))
+      held
     end
 
     def apply_issues(issues, step_issues)
@@ -126,13 +121,13 @@ module ZenginConverter
       Issue.new(rule: UNEXPECTED_ERROR, reader: nil, row: nil, field: "", value: "#{error.class}: #{error.message}")
     end
 
-    def build_result(status, issues, zengin, journal, trace)
+    def build_result(status, issues, zengin, journal)
       {
         "status" => status,
         "issues" => issues.map(&:to_h),
         "zengin" => zengin,
         "journal" => journal,
-        "trace" => trace.to_h
+        "trace" => Trace.to_h
       }
     end
   end
