@@ -4,6 +4,52 @@ Lessons from turning one Zengin converter into a thin platform that other jobs c
 
 The method was pstack’s **Redesign from First Principles**: treat “many conversions, several wire formats, declared failure behaviors, one run report” as if it had been the day-one assumption, then extract only what that design needs. The Zengin job is an *extension* of that core, not the other way around.
 
+That extraction did not start from a blank file. It started from a redesign of *one* converter (2026-12-01), which established the domain shapes and discipline the core later generalized. The sections below first record those lessons, then the modularization that followed (2026-12-02).
+
+## Foundation: first-principles redesign of the converter
+
+Before there was a reusable shell, there was a single Zengin job that had grown into one place that read a file and emitted everything. The redesign asked what conversion *is*, not how to patch that function.
+
+### Pipeline of small pure steps
+
+A conversion is a sequence of steps with clear inputs and outputs: decode a line → validate eligibility → map fields → validate the result → render. Each step is small and, where possible, pure: given a record (and any declared lookups), return a value or an issue. Orchestration gathers those results; it does not hide domain work inside I/O.
+
+The lesson: one big “read file, do everything” function conflates boundaries. Splitting the pipeline makes each decision testable and replaceable without rewriting the run.
+
+### Core domain elements, each its own class
+
+The redesign named the pieces that kept reappearing and gave each a home:
+
+| Element | Role |
+|---|---|
+| Converter | Field mapping from input record to domain output |
+| Input reader | Bytes → rows (decode at the boundary) |
+| Renderer | Domain outputs → wire bytes |
+| Record | One logical row with provenance (`line`, fields) |
+| Validation | Rules that accept or reject, with declared failure behavior |
+
+Mapping each to its own class was not ceremony. It forced the question “who owns this decision?” and stopped validation logic from living inside the reader or the renderer.
+
+### Boundary discipline: error-versus-value separation
+
+A bad line is still a line. The early habit of a happy path plus a second list of failures made every caller reconcile two streams. The redesign attached the problem to the record: an `Issue` rides with the row (or with a nil output when conversion cannot proceed). There is no parallel “errors array” that the orchestrator must zip back to source lines.
+
+The lesson (Boundary Discipline): keep the failure *with* the value it describes. Downstream filters decide skip / abort / continue from the issue’s behavior; they do not reconstruct provenance from a side channel.
+
+### Direct concepts over layered leftovers
+
+The previous structure had grown intermediaries that named *how the old code was organized*, not *what the domain is*: `AccountMaster`, `PaymentsFile`, `Line`, `process_rows`, line-number lookup tables. Those layers forced readers to learn the scaffolding before the business.
+
+The redesign deleted them in favor of the concepts above. Masters became data the validator looks up; files became what a reader yields; line numbers became a field on `Record` / `Issue`. Less indirection, same behavior.
+
+### Exhaust the design space
+
+The first structure that “worked” was not the target. Candidates were written and compared (pipeline shape, where issues live, how uniqueness is observed) until one design earned the job of becoming *the* converter. Settling early would have frozen accidental layering; exhausting the space made the later extraction possible, because the surviving shapes were already close to reusable.
+
+### What this foundation unlocked
+
+`Record`, `Rule`, `Issue`, `Trace`, `Schema`, `Reader`, `Lookup`, and the two-phase `Runner` are not a second redesign. They are the Dec 1 domain, lifted out of the Zengin job so a second conversion can reuse the same shell. The sections that follow explain *why* each of those core pieces looks the way it does.
+
 ## What the core is for
 
 A conversion job does five things: decode input, validate eligibility, map fields, validate output, render. Two of those belong to the job (mapping and domain rules). The rest belong to a shared shell: how bytes become rows, how masters are looked up, how issues and traces accumulate, how a run is orchestrated.
