@@ -1,0 +1,6 @@
+order_id,customer_id,sku,qty
+O1,C01,WIDGET,2
+O2,C99,GADGET,1
+O3,C02,WIDGET,0
+O4,C01,GADGET,5
+O4,C02,WIDGET,3
