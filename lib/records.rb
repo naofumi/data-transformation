@@ -97,7 +97,7 @@ module ZenginConverter
 
   # Immutable run trace. Instances never mutate; the block-scoped context pointer does.
   #
-  #   Trace.with(Trace.new) do
+  #   Trace.with do
   #     Trace.record("rule", "evaluated", "passed")  # updates Thread.current
   #     Trace.current                                # latest Trace
   #   end
@@ -105,9 +105,9 @@ module ZenginConverter
     COUNTS = { "evaluated" => 0, "matched" => 0, "passed" => 0, "failed" => 0 }.freeze
     THREAD_KEY = :zengin_converter_trace
 
-    def self.with(trace = new)
+    def self.with(trace = nil)
       previous = Thread.current[THREAD_KEY]
-      Thread.current[THREAD_KEY] = trace
+      Thread.current[THREAD_KEY] = trace || new
       yield
     ensure
       Thread.current[THREAD_KEY] = previous

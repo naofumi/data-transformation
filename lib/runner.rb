@@ -37,7 +37,7 @@ module ZenginConverter
     end
 
     def call
-      Trace.with(Trace.new) do
+      Trace.with do
         issues = []
 
         accounts, account_issues = @accounts_reader.read_accounts(key: "取引先コード")

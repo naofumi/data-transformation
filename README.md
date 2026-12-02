@@ -51,7 +51,7 @@ The converter does five things: decode the input, validate it, map each payment 
 
 `Payment`, `Account` and `Transfer` hold a reference to the `InputReader` that produced them. An `Issue` gets its file name through that reference.
 
-Trace counts flow through a block-scoped context: `Trace.with(Trace.new) { ... }` sets a thread-local, and `Trace.record(...)` updates it. Validators and filters do not take a trace argument.
+Trace counts flow through a block-scoped context: `Trace.with { ... }` sets a thread-local (pass an explicit Trace only in tests), and `Trace.record(...)` updates it. Validators and filters do not take a trace argument.
 
 ## Rule behaviors
 
