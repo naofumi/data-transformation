@@ -2,7 +2,7 @@
 
 A Ruby converter for Japanese back-office files. It turns `支払予定` (payments, Windows-31J CSV) and `取引先口座マスタ` (account master, UTF-8 CSV) into a `総合振込` file (120-byte Shift_JIS zengin records) and a `仕訳` journal CSV (Windows-31J).
 
-The conversion spec is in `docs/zengin-spec.md`. The platform requirements and research are in `docs/design-notes.md`.
+The conversion spec is in `docs/zengin-spec.md`. The platform requirements and research are in `docs/design-notes.md`. The rationale for the generic core is in `DESIGN.md`. How to add a new conversion job is in `AGENTS.md`. A second job that uses only `lib/conversion` is in `examples/simple_converter/`.
 
 Ruby 3.2, standard library only.
 
