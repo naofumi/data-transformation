@@ -66,12 +66,12 @@ class ZenginConverterTest < Minitest::Test
   end
 
   def test_payment_is_an_immutable_data_class_sharing_one_reader_reference
-    reader = ZenginConverter::InputReader.new(path: PAYMENTS, encoding: "Windows-31J")
-    pairs = reader.each_payment.to_a
+    reader = ZenginConverter::InputReader.new(path: PAYMENTS, schema: ZenginConverter::PAYMENTS_SCHEMA)
+    pairs = reader.each.to_a
     payments = pairs.map(&:first)
 
-    assert_operator ZenginConverter::Payment, :<, Data
-    assert_equal %i[reader line fields], ZenginConverter::Payment.members
+    assert_operator Conversion::Record, :<, Data
+    assert_equal %i[reader line fields], Conversion::Record.members
     assert_equal 8, payments.size
     payments.each do |payment|
       assert_predicate payment, :frozen?
@@ -244,7 +244,7 @@ class ZenginConverterTest < Minitest::Test
 
   def test_rule_rejects_unknown_behavior_at_definition_time
     assert_raises(ArgumentError) do
-      ZenginConverter::Rule.new(name: "Bad", behavior: :warn, message: "not allowed")
+      Conversion::Rule.new(name: "Bad", behavior: :warn, message: "not allowed")
     end
   end
 
@@ -267,7 +267,7 @@ class ZenginConverterTest < Minitest::Test
   end
 
   def test_runner_and_validator_consume_enumerable_sources_not_arrays
-    payments = ZenginConverter::InputReader.new(path: PAYMENTS, encoding: "Windows-31J")
+    payments = ZenginConverter::InputReader.new(path: PAYMENTS, schema: ZenginConverter::PAYMENTS_SCHEMA)
     assert_operator payments.each, :is_a?, Enumerator
     refute_kind_of Array, payments.each
 
@@ -283,7 +283,7 @@ class ZenginConverterTest < Minitest::Test
 
       # Only the first valid A01 payment from the fixture shape
       path = File.expand_path("fixtures/payments.csv", __dir__)
-      reader = ZenginConverter::InputReader.new(path: path, encoding: "Windows-31J")
+      reader = ZenginConverter::InputReader.new(path: path, schema: ZenginConverter::PAYMENTS_SCHEMA)
       reader.each do |payment, issues|
         yield [payment, issues]
       end
@@ -316,7 +316,7 @@ class ZenginConverterTest < Minitest::Test
     ).load_lookup
     validator = ZenginConverter::ZenginValidator.new(lookup: lookup)
     converter = ZenginConverter::ZenginConversion.new(params: PARAMS)
-    reader = ZenginConverter::InputReader.new(path: PAYMENTS, encoding: "Windows-31J")
+    reader = ZenginConverter::InputReader.new(path: PAYMENTS, schema: ZenginConverter::PAYMENTS_SCHEMA)
 
     Conversion::Trace.with do
       reader.each do |payment, _issues|

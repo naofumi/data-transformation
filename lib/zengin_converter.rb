@@ -6,15 +6,8 @@ require_relative "zengin/validator"
 require_relative "zengin/renderers"
 require_relative "zengin/runner"
 
-# Job entry point and aliases onto the generic Conversion core.
+# Zengin job entry point. Core types live under Conversion::.
 module ZenginConverter
-  GETA = Conversion::GETA
-  Rule = Conversion::Rule
-  Issue = Conversion::Issue
-  Trace = Conversion::Trace
-  Payment = Conversion::Record
-  Account = Conversion::Record
-
   def self.run(payments_path:, accounts_path:, params:)
     Runner.new(payments_path:, accounts_path:, params:).call
   end

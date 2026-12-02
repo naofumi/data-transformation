@@ -61,18 +61,10 @@ module ZenginConverter
     end
   end
 
-  # CsvReader specialized for this job (alias surface for tests and docs).
+  # Job CsvReader with Zengin payment schema defaults.
   class InputReader < Conversion::CsvReader
-    def initialize(path:, schema: PAYMENTS_SCHEMA, encoding: nil, duplicate_key_rule: nil)
-      if encoding && encoding != schema.encoding
-        schema = Conversion::Schema.new(columns: schema.columns, encoding: encoding, key: schema.key)
-      end
+    def initialize(path:, schema: PAYMENTS_SCHEMA, duplicate_key_rule: nil)
       super(path: path, schema: schema, duplicate_key_rule: duplicate_key_rule)
-    end
-
-    # Back-compat enumerator used by existing tests.
-    def each_payment(&block)
-      each(&block)
     end
   end
 

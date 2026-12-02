@@ -44,7 +44,7 @@ Two layers: a reusable **Conversion** core, and a **Zengin** job on top of it.
 |---|---|---|
 | `lib/conversion/` | Core | `Record`, `Rule`, `Issue`, `Trace`, `Schema`, `Reader` / `CsvReader`, `Lookup` / `MemoryLookup`, `Runner` |
 | `lib/zengin/` | Job | `ZenginConversion`, `ZenginValidator`, `OutputRenderer`, job `Runner` wiring |
-| `lib/zengin_converter.rb` | Entry | `ZenginConverter.run(...)` and aliases (`Payment`, `Rule`, …) |
+| `lib/zengin_converter.rb` | Entry | `ZenginConverter.run(...)`. |
 
 ### Streaming contract
 
