@@ -1,9 +1,9 @@
 # frozen_string_literal: true
 
-require_relative "records"
+require_relative "../conversion"
 
 module ZenginConverter
-  # Pure domain mapping: (Payment, Account, params) -> Transfer.
+  # Pure domain mapping: (Record, Account, params) -> Transfer.
   # Every output field has one method named after it. No file I/O, no encoding, no validation.
   class ZenginConversion
     YEN = /\A(?:\d+|\d{1,3}(?:,\d{3})+)\z/
@@ -49,8 +49,6 @@ module ZenginConverter
       )
     end
 
-    # --- 総合振込 data record --------------------------------------------------------
-
     def zengin_bank_code(account)
       account["銀行コード"]
     end
@@ -78,8 +76,6 @@ module ZenginConverter
     def zengin_customer_code(payment)
       payment["取引先コード"].to_s
     end
-
-    # --- 仕訳 line -------------------------------------------------------------------
 
     def journal_date
       @params.fetch("transfer_date")
@@ -109,8 +105,6 @@ module ZenginConverter
       payment["摘要"].to_s
     end
 
-    # --- Shared domain calculations --------------------------------------------------
-
     def payment_amount(payment)
       Integer(payment["支払金額"].to_s.delete(","), 10)
     end
@@ -124,6 +118,21 @@ module ZenginConverter
       raise "振込手数料表 matched #{hits.size} rows" unless hits.size == 1
 
       hits.first[:fee]
+    end
+  end
+
+  # Job-specific output row.
+  Transfer = Data.define(:reader, :line, :zengin, :journal) do
+    def customer_code
+      zengin["顧客コード"]
+    end
+
+    def file_name
+      reader.file_name
+    end
+
+    def issue(rule, field: "", value: "")
+      Conversion::Issue.new(rule: rule, reader: reader, row: line, field: field, value: value)
     end
   end
 end

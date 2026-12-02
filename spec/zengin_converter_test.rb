@@ -248,7 +248,97 @@ class ZenginConverterTest < Minitest::Test
     end
   end
 
+  def test_memory_lookup_exposes_find_and_select_not_hash_fetch
+    reader = ZenginConverter::InputReader.new(
+      path: ACCOUNTS,
+      schema: ZenginConverter::ACCOUNTS_SCHEMA,
+      duplicate_key_rule: ZenginConverter::DUPLICATE_ACCOUNT
+    )
+    lookup, issues = reader.load_lookup
+
+    assert_empty issues
+    assert_kind_of Conversion::MemoryLookup, lookup
+    assert_operator lookup, :is_a?, Conversion::Lookup
+    refute_respond_to lookup, :[]
+    refute_respond_to lookup, :fetch
+    assert_equal "㈱サンプル", lookup.find("A01")["取引先名"]
+    assert_nil lookup.find("missing")
+    assert_equal %w[A01 A03 A04], lookup.select { true }.map { |row| row["取引先コード"] }.sort
+  end
+
+  def test_runner_and_validator_consume_enumerable_sources_not_arrays
+    payments = ZenginConverter::InputReader.new(path: PAYMENTS, encoding: "Windows-31J")
+    assert_operator payments.each, :is_a?, Enumerator
+    refute_kind_of Array, payments.each
+
+    lookup, = ZenginConverter::InputReader.new(
+      path: ACCOUNTS,
+      schema: ZenginConverter::ACCOUNTS_SCHEMA,
+      duplicate_key_rule: ZenginConverter::DUPLICATE_ACCOUNT
+    ).load_lookup
+
+    streamed = Object.new
+    def streamed.each
+      return enum_for(:each) unless block_given?
+
+      # Only the first valid A01 payment from the fixture shape
+      path = File.expand_path("fixtures/payments.csv", __dir__)
+      reader = ZenginConverter::InputReader.new(path: path, encoding: "Windows-31J")
+      reader.each do |payment, issues|
+        yield [payment, issues]
+      end
+    end
+
+    validator = ZenginConverter::ZenginValidator.new(lookup: lookup)
+    refute_respond_to validator, :validate_batch
+
+    result = Conversion::Runner.new(
+      source: streamed,
+      lookup: lookup,
+      converter: ZenginConverter::ZenginConversion.new(params: PARAMS),
+      validator: validator,
+      renderer: ZenginConverter::OutputRenderer.new,
+      params: PARAMS,
+      lookup_key: "取引先コード"
+    ).call
+
+    assert_equal "completed", result["status"]
+    zengin, journal = result["rendered"]
+    assert_kind_of String, zengin
+    assert_kind_of String, journal
+  end
+
+  def test_validator_finalize_uses_internal_payee_accumulator_without_row_array_argument
+    lookup, = ZenginConverter::InputReader.new(
+      path: ACCOUNTS,
+      schema: ZenginConverter::ACCOUNTS_SCHEMA,
+      duplicate_key_rule: ZenginConverter::DUPLICATE_ACCOUNT
+    ).load_lookup
+    validator = ZenginConverter::ZenginValidator.new(lookup: lookup)
+    converter = ZenginConverter::ZenginConversion.new(params: PARAMS)
+    reader = ZenginConverter::InputReader.new(path: PAYMENTS, encoding: "Windows-31J")
+
+    Conversion::Trace.with do
+      reader.each do |payment, _issues|
+        next if payment.nil?
+        next if validator.validate_input(payment).any? { |issue| issue.behavior == :skip }
+        next if converter.on_hold?(payment)
+        next if validator.validate_lookup(payment).any? { |issue| issue.behavior == :skip }
+
+        transfer = converter.convert(payment, lookup.find(payment["取引先コード"]))
+        next if validator.validate_output(transfer).any? { |issue| issue.behavior == :skip }
+
+        validator.observe_output(transfer)
+      end
+
+      # Same path as Runner phase 2: no row Array argument; fixture uniqueness passes.
+      assert_equal [], validator.finalize
+      assert_equal 1, Conversion::Trace.to_h.dig("One transfer per Torikisaki code per file", "passed")
+    end
+  end
+
   private
+
 
   def assert_zengin(bytes, data_rows, count, total)
     assert_kind_of String, bytes
