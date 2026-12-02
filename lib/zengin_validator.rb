@@ -7,6 +7,7 @@ module ZenginConverter
   # Domain validations for Zengin conversion.
   # Every rule declares its own failure behavior (:replace, :skip, or :abort) in its Rule
   # definition, and each check returns immutable Issue values built via the record's reader.
+  # Trace counts go through Trace.current (see Trace.with); methods do not take a trace argument.
   class ZenginValidator
     TORIKISAKI_CODE_REQUIRED = Rule.new(
       name: "Torikisaki code required",
@@ -71,38 +72,38 @@ module ZenginConverter
       @accounts = accounts
     end
 
-    def validate_payment(payment, trace)
-      Verdict.new(issues: [], trace: trace)
-        .then { |verdict| check(verdict, payment, "取引先コード", TORIKISAKI_CODE_REQUIRED, payment["取引先コード"].to_s) { |value| !value.strip.empty? } }
-        .then { |verdict| check(verdict, payment, "支払金額", PAYMENT_AMOUNT_WHOLE_YEN, payment["支払金額"].to_s) { |value| value.match?(ZenginConversion::YEN) } }
-        .then { |verdict| check(verdict, payment, "摘要", MEMO_NOT_EMPTY, payment["摘要"].to_s) { |value| !value.strip.empty? } }
+    def validate_payment(payment)
+      []
+        .then { |issues| check(issues, payment, "取引先コード", TORIKISAKI_CODE_REQUIRED, payment["取引先コード"].to_s) { |value| !value.strip.empty? } }
+        .then { |issues| check(issues, payment, "支払金額", PAYMENT_AMOUNT_WHOLE_YEN, payment["支払金額"].to_s) { |value| value.match?(ZenginConversion::YEN) } }
+        .then { |issues| check(issues, payment, "摘要", MEMO_NOT_EMPTY, payment["摘要"].to_s) { |value| !value.strip.empty? } }
     end
 
-    def validate_account(payment, trace)
-      verdict = Verdict.new(issues: [], trace: trace)
+    def validate_account(payment)
       code = payment["取引先コード"].to_s
-      return verdict if code.strip.empty?
+      return [] if code.strip.empty?
 
-      check(verdict, payment, "取引先コード", PAYEE_ACCOUNT_EXISTS, code) { |value| @accounts.key?(value) }
+      check([], payment, "取引先コード", PAYEE_ACCOUNT_EXISTS, code) { |value| @accounts.key?(value) }
     end
 
-    def validate_transfer(transfer, trace)
-      Verdict.new(issues: [], trace: trace)
-        .then { |verdict| check(verdict, transfer, "受取人名カナ", PAYEE_KANA_ZENGIN_FORMAT, transfer.zengin["受取人名カナ"]) { |value| ZenginText.new(value, max_bytes: 30).valid? } }
-        .then { |verdict| check(verdict, transfer, "振込金額", TRANSFER_AMOUNT_IN_RANGE, transfer.zengin["振込金額"]) { |value| value.is_a?(Integer) && value.between?(1, 9_999_999_999) } }
-        .then { |verdict| check_windows_31j(verdict, transfer, "取引先名") }
-        .then { |verdict| check_windows_31j(verdict, transfer, "摘要") }
+    def validate_transfer(transfer)
+      []
+        .then { |issues| check(issues, transfer, "受取人名カナ", PAYEE_KANA_ZENGIN_FORMAT, transfer.zengin["受取人名カナ"]) { |value| ZenginText.new(value, max_bytes: 30).valid? } }
+        .then { |issues| check(issues, transfer, "振込金額", TRANSFER_AMOUNT_IN_RANGE, transfer.zengin["振込金額"]) { |value| value.is_a?(Integer) && value.between?(1, 9_999_999_999) } }
+        .then { |issues| check_windows_31j(issues, transfer, "取引先名") }
+        .then { |issues| check_windows_31j(issues, transfer, "摘要") }
     end
 
-    def validate_batch(transfers, trace)
+    def validate_batch(transfers)
       duplicated = transfers.group_by(&:customer_code).values.select { |group| group.size > 1 }.flatten
       found = duplicated.map do |transfer|
         transfer.issue(UNIQUE_PAYEE_PER_FILE, field: "取引先コード", value: transfer.customer_code)
       end
-      Verdict.new(issues: [], trace: trace).checked(UNIQUE_PAYEE_PER_FILE, found)
+      record_check(UNIQUE_PAYEE_PER_FILE, found)
+      found
     end
 
-    def validate_zengin_file(bytes, trace)
+    def validate_zengin_file(bytes)
       trailer = ZenginTrailer.new(bytes)
       found = if trailer.matches_data?
                 []
@@ -110,21 +111,28 @@ module ZenginConverter
                 [Issue.new(rule: ZENGIN_TRAILER_INTEGRITY, reader: nil, row: nil, field: "",
                            value: "#{trailer.count}/#{trailer.total}")]
               end
-      Verdict.new(issues: [], trace: trace).checked(ZENGIN_TRAILER_INTEGRITY, found)
+      record_check(ZENGIN_TRAILER_INTEGRITY, found)
+      found
     end
 
     private
 
-    def check(verdict, record, field, rule, value)
+    def check(issues, record, field, rule, value)
       found = yield(value) ? [] : [record.issue(rule, field: field, value: value)]
-      verdict.checked(rule, found)
+      record_check(rule, found)
+      issues + found
     end
 
-    def check_windows_31j(verdict, transfer, field)
+    def check_windows_31j(issues, transfer, field)
       found = Windows31jText.new(transfer.journal[field]).unwritable_codepoints.map do |codepoint|
         transfer.issue(JOURNAL_TEXT_WINDOWS_31J, field: field, value: codepoint)
       end
-      verdict.checked(JOURNAL_TEXT_WINDOWS_31J, found)
+      record_check(JOURNAL_TEXT_WINDOWS_31J, found)
+      issues + found
+    end
+
+    def record_check(rule, found)
+      Trace.record(rule.name, "evaluated", found.empty? ? "passed" : "failed")
     end
   end
 

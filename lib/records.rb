@@ -95,9 +95,35 @@ module ZenginConverter
     end
   end
 
-  # Immutable run trace: `record` returns a new Trace and leaves the receiver untouched.
+  # Immutable run trace. Instances never mutate; the block-scoped context pointer does.
+  #
+  #   Trace.with do
+  #     Trace.record("rule", "evaluated", "passed")  # updates Thread.current
+  #     Trace.current                                # latest Trace
+  #   end
   class Trace
     COUNTS = { "evaluated" => 0, "matched" => 0, "passed" => 0, "failed" => 0 }.freeze
+    THREAD_KEY = :zengin_converter_trace
+
+    def self.with(trace = nil)
+      previous = Thread.current[THREAD_KEY]
+      Thread.current[THREAD_KEY] = trace || new
+      yield
+    ensure
+      Thread.current[THREAD_KEY] = previous
+    end
+
+    def self.current
+      Thread.current[THREAD_KEY] or raise "no Trace context; wrap the call in Trace.with"
+    end
+
+    def self.record(name, *events)
+      Thread.current[THREAD_KEY] = current.record(name, *events)
+    end
+
+    def self.to_h
+      current.to_h
+    end
 
     def initialize(counts = {}.freeze)
       @counts = counts
@@ -111,16 +137,6 @@ module ZenginConverter
 
     def to_h
       @counts.transform_values(&:dup)
-    end
-  end
-
-  # Result of one validation step: the issues found and the trace after recording each check.
-  Verdict = Data.define(:issues, :trace) do
-    def checked(rule, found)
-      with(
-        issues: issues + found,
-        trace: trace.record(rule.name, "evaluated", found.empty? ? "passed" : "failed")
-      )
     end
   end
 end
